@@ -504,6 +504,19 @@ fn show_body(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, clips: &[(Cl
                         break;
                     }
                 });
+            // The empty part of a keyframe lane is the natural paste target: after selecting a
+            // different Graphic in the Timeline, a single click here chooses the destination
+            // time for Ctrl/Cmd-V. Do this independently of the ruler so the lane itself is not
+            // merely a passive display.
+            let lane_paste_target = ui.interact(lanes_rect, ui.scope_id().with("effectControls.lanePasteTarget"), egui::Sense::click());
+            if lane_paste_target.clicked()
+                && let Some(pointer) = lane_paste_target.interact_pointer_pos()
+            {
+                app.ui.focused = crate::dock::PanelKind::EffectControls;
+                app.stop_for_scrub();
+                let time = view.time_at(pointer.x, lanes_rect.left()).clamp(start, end);
+                app.session.set_playhead(time);
+            }
             keyframes.set(Some(Keyframes { area, shown, view, lanes: lanes_rect, playhead: lane_playhead }));
             if let Some(width) = output.list_width.as_ref().and_then(|event| event.value()) {
                 app.ui.effect_controls_split = list_width(*width, rect.width());
