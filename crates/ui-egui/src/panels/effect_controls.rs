@@ -393,6 +393,7 @@ fn show_body(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, clips: &[(Cl
             let overlay = Overlay::default();
             let strip = TimelineView::new(tl!("Effect Controls"), Bind::bound(&mut view), format, end)
                 .strip()
+                .fit_origin(start)
                 .follow(FollowMode::None, false, lane_playhead)
                 .header_extent(list)
                 .overlay(&overlay);
@@ -418,6 +419,9 @@ fn show_body(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, clips: &[(Cl
                         let ruler = ruler.show(ui);
                         for event in &ruler.playhead.events {
                             if let Some(time) = event.value() {
+                                // A ruler click picks the destination for a keyframe paste. It is also a press in
+                                // this panel, so Ctrl/Cmd-V must not fall through to the Timeline clipboard.
+                                app.ui.focused = crate::dock::PanelKind::EffectControls;
                                 app.stop_for_scrub();
                                 app.session.set_playhead(*time);
                             }
@@ -496,6 +500,12 @@ fn show_body(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, clips: &[(Cl
             keyframes.set(Some(Keyframes { area, shown, view, lanes: lanes_rect, playhead: lane_playhead }));
             if let Some(width) = output.list_width.as_ref().and_then(|event| event.value()) {
                 app.ui.effect_controls_split = list_width(*width, rect.width());
+            }
+            if output.keys.select.is_some() || output.keys.clicked.is_some() || output.keys.double_clicked.is_some() || output.keys.context.is_some() {
+                // Selecting a diamond is a press in Effect Controls even when its row itself did not receive a row
+                // event. That makes the next Ctrl/Cmd-C use the keyframe clipboard rather than the Timeline's clip
+                // clipboard.
+                app.ui.focused = crate::dock::PanelKind::EffectControls;
             }
             for ((clip, item, _), build) in clips.iter().zip(&builds) {
                 rows::handle_events(app, ui, *clip, item, &output, build);
