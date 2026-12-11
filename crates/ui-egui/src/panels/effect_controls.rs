@@ -148,7 +148,10 @@ pub(crate) fn copy_keyframes(app: &mut FilmcraftApp) -> bool {
 /// its occurrence makes text-layer keys land on the corresponding text layer, rather than on a
 /// whole duplicated timeline clip.
 pub(crate) fn paste_keyframes(app: &mut FilmcraftApp) -> Option<Result<Value, String>> {
-    if app.ui.focused != crate::dock::PanelKind::EffectControls || app.ui.keyframe_clipboard.is_empty() {
+    // Copy begins in Effect Controls, but the usual destination workflow is to click a different
+    // graphic block in the Timeline and then paste. Keep the dedicated keyframe clipboard active
+    // across that focus change so Ctrl/Cmd-V cannot fall through to clip duplication.
+    if app.ui.keyframe_clipboard.is_empty() {
         return None;
     }
     let Some((clip, item, _)) = selected_clips(app).into_iter().next() else {
@@ -584,6 +587,43 @@ fn ui_harness(
 #[cfg(test)]
 mod lane_tests {
     use super::*;
+
+    #[test]
+    fn pastes_keyframes_onto_a_different_graphic_selected_in_the_timeline() {
+        let mut session = filmcraft_engine::Session::default();
+        session.execute("file.openDemoProject", json!({})).unwrap();
+        let source = ClipId(session.execute("graphics.newText", json!({"text": "One", "time": 0, "seconds": 1})).unwrap()["clip"].as_u64().unwrap());
+        session.execute("graphics.set", json!({"clip": source.0, "layer": 0, "keyframe": true, "time": 0, "props": {"position": [200, 300]}})).unwrap();
+        let destination = ClipId(
+            session
+                .execute(
+                    "graphics.newText",
+                    json!({"text": "Three", "time": Tick::from_seconds_f64(3.0).0, "seconds": 1, "newClip": true}),
+                )
+                .unwrap()["clip"]
+                .as_u64()
+                .unwrap(),
+        );
+        let source_effect =
+            session.active_sequence().unwrap().find_item(source).unwrap().1.effects.iter().position(|effect| effect.effect == "graphic_text").unwrap();
+        session.execute("timeline.select", json!({"clips": [source.0]})).unwrap();
+        let mut app = FilmcraftApp::new(session, &egui::Context::default());
+        app.ui.focused = crate::dock::PanelKind::EffectControls;
+        app.ui.keyframe_selection = vec![KeyframeRef { clip: source.0, effect: source_effect, param: "position".into(), mask: None, time: Tick::ZERO }];
+        assert!(copy_keyframes(&mut app));
+
+        // This is the ordinary editing flow: select Graphic 3 on the Timeline, then paste the
+        // keyframes copied from Graphic 1. Focus is deliberately no longer Effect Controls.
+        let destination_start = app.session.active_sequence().unwrap().find_item(destination).unwrap().1.start;
+        app.session.execute("timeline.select", json!({"clips": [destination.0]})).unwrap();
+        app.session.execute("playhead.set", json!({"time": destination_start.0})).unwrap();
+        app.ui.focused = crate::dock::PanelKind::Timeline;
+        paste_keyframes(&mut app).expect("the dedicated clipboard handles paste").unwrap();
+
+        let (_, item) = app.session.active_sequence().unwrap().find_item(destination).unwrap();
+        let effect = item.effects.iter().find(|effect| effect.effect == "graphic_text").unwrap();
+        assert!(effect.params["position"].keyframes.iter().any(|key| key.time == item.moving_source_time_at(destination_start)));
+    }
 
     /// A damaged clip still draws the ruler and the Properties panel.
     #[test]

@@ -11,7 +11,7 @@ use filmcraft_geom::Vec2;
 use filmcraft_project::graphic::{
     self, LayerContent, SHAPE_OPTS, TEXT_LAYER, ensure_layer_uids, eval_layer, layer_display_name, layer_indices, new_shape_layer, new_text_layer,
 };
-use filmcraft_project::{ClipId, EffectInstance, ItemId, ItemKind, Label, Param, ParamValue, Sequence, TrackKind};
+use filmcraft_project::{ClipId, EffectInstance, ItemId, ItemKind, Label, Param, ParamValue, Sequence, TrackItem, TrackKind};
 use filmcraft_render::graphic_clip::{item_layer_specs, layer_local_bounds, layer_quad, text_layout};
 use filmcraft_time::{Tick, TimeRange};
 use serde_json::{Value, json};
@@ -107,9 +107,16 @@ const INHERITED_TEXT_STYLE: &[&str] = &[
     "shadow_blur",
 ];
 
+fn front_text_layer(item: &TrackItem) -> Option<&EffectInstance> {
+    let layers = layer_indices(&item.effects);
+    layers.into_iter().rev().find_map(|index| item.effects.get(index).filter(|effect| effect.effect == TEXT_LAYER))
+}
+
 /// The text layer the person was just working with: a selected text layer takes precedence,
-/// followed by the front-most text layer of a selected graphic. This mirrors an editor's normal
-/// "make another title like this one" workflow without copying content or placement.
+/// followed by the front-most text layer of a selected graphic. Once editing has ended and the
+/// timeline selection is cleared, use the latest text graphic ending at/before the playhead.
+/// This mirrors making another title block like the one just finished without copying its content
+/// or placement.
 fn selected_text_layer(s: &Session) -> Option<&EffectInstance> {
     let sequence = s.active_sequence()?;
     for clip in &s.state.selection {
@@ -122,7 +129,15 @@ fn selected_text_layer(s: &Session) -> Option<&EffectInstance> {
             }
         }
     }
-    None
+    let playhead = s.playhead();
+    sequence
+        .video_tracks
+        .iter()
+        .flat_map(|track| &track.items)
+        .filter(|item| item.end() <= playhead)
+        .filter_map(|item| front_text_layer(item).map(|text| (item.end(), text)))
+        .max_by_key(|(end, _)| *end)
+        .map(|(_, text)| text)
 }
 
 /// Copy only fixed visual text settings. Animation belongs to the original title and must never
