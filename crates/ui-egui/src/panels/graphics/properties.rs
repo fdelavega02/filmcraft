@@ -6,7 +6,7 @@ use craft::behavior::{ColumnKey, ColumnWidth, DisplayOrder, EditEvent, IconId, I
 use craft::color_ui::ui::{ColorPopover, PickedColor};
 use craft::font_catalog::Catalog;
 use craft::font_manager::picker::FontPicker;
-use craft::theme::{ControlSize, Srgba};
+use craft::theme::{ControlSize, Srgba, builtin_models};
 use craft::timeline::ui::keyframes::AnimationToggle;
 use craft::ui::buttons::{IconButton, ToggleButton};
 use craft::ui::choice::{Checkbox, Segmented};
@@ -32,6 +32,14 @@ use filmcraft_project::graphic_design::{CharStyle, char_style_at, range_styles};
 
 fn pv(e: &EffectInstance, id: &str, mt: Tick) -> ParamValue {
     e.params.get(id).map(|p| p.value_at(mt)).or_else(|| e.def().and_then(|d| d.param(id)).map(|d| d.default.clone())).unwrap_or(ParamValue::Float(0.0))
+}
+
+/// The compact graphics colour picker starts with RGB channel readouts. The picker keeps the
+/// selected model after that, so HSB and the other built-in models remain available.
+fn rgb_first_models() -> Vec<&'static dyn craft::theme::ColorModel> {
+    let mut models = builtin_models().to_vec();
+    models.sort_by_key(|model| model.id() != "rgb");
+    models
 }
 
 /// `#rrggbb`, or `#rrggbbaa` when `with_alpha` and the colour is not fully opaque.
@@ -289,7 +297,7 @@ impl Ctx<'_> {
         let picker_key = format!("{key}.picker");
         let out = ColorPopover::new(label.to_owned(), Bind::given(PickedColor::rgb(color)))
             .automation_key(key)
-            .picker(move |picker| picker.alpha(alpha).automation_key(picker_key.clone()))
+            .picker(move |picker| picker.alpha(alpha).models(rgb_first_models()).automation_key(picker_key.clone()))
             .show(vui);
         self.picker_open |= out.open;
         let current = json!(color_hex(color.to_rgba().0, alpha));

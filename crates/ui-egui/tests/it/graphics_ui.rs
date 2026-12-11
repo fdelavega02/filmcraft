@@ -195,16 +195,17 @@ fn a_property_drag_is_one_undo_step() {
         let sw = d.rect("graphics.prop.shadow_color");
         d.ok("ui.click", json!({"x": sw[0] + sw[2] / 2.0, "y": sw[1] + sw[3] / 2.0}));
         d.frames(3);
+        let _rgb_model = d.harness.get_by_label("Color model: RGB");
         let area = d.harness.get_by_label("Saturation and brightness").rect();
+        let from = egui::pos2(area.left() + area.width() * 0.2, area.top() + area.height() * 0.2);
+        let to = egui::pos2(area.left() + area.width() * 0.8, area.top() + area.height() * 0.8);
+        // Put the marker under the pointer first. The following drag begins on the marker itself,
+        // matching a person grabbing the little circle rather than pressing elsewhere in the field.
+        d.ok("ui.click", json!({"x": from.x, "y": from.y}));
+        d.frames(3);
         let before = color(&mut d);
         let undo0 = d.exec("history.list", json!({}))["undo"].as_array().unwrap().len();
-        d.ok(
-            "ui.drag",
-            json!({
-                "from": {"x": area.left() + area.width() * 0.2, "y": area.top() + area.height() * 0.2},
-                "to": {"x": area.left() + area.width() * 0.8, "y": area.top() + area.height() * 0.8}, "steps": 6
-            }),
-        );
+        d.ok("ui.drag", json!({"from": {"x": from.x, "y": from.y}, "to": {"x": to.x, "y": to.y}, "steps": 6}));
         d.frames(3);
         let after = color(&mut d);
         assert_ne!(after, before, "the drag changed the shadow color");
