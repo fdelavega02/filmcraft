@@ -403,6 +403,10 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
     }
     if hide_action {
         match crate::menus::invoke(app, &ctx, HIDE_DEMO, json!({})) {
+            // Without a preferences file the choice lasts for this session only.
+            Ok(reply) if reply.get("saved").and_then(serde_json::Value::as_bool) == Some(false) => {
+                announce(&ctx, tl!("Demo project hidden for this session only"), Politeness::Polite)
+            }
             Ok(_) => announce(&ctx, tl!("Demo project hidden"), Politeness::Polite),
             Err(e) => app.status(e),
         }
@@ -411,13 +415,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
         open_project(app, &ctx);
     } else if let Some(cmd) = card_action {
         // The open demo's card goes back into it, as it stands; the other cards start their project.
-        let started = if cmd == DEMO && demo_open {
-            Ok(serde_json::Value::Null)
-        } else if let Some(asked) = super::save_prompts::ask_before_start(app, &ctx, cmd) {
-            asked
-        } else {
-            crate::menus::invoke(app, &ctx, cmd, json!({}))
-        };
+        let started = if cmd == DEMO && demo_open { Ok(serde_json::Value::Null) } else { crate::menus::invoke(app, &ctx, cmd, json!({})) };
         match started {
             // A prompt answers first; the page stays until a project opens.
             Ok(reply) if reply.get("dialog").is_some() => {}

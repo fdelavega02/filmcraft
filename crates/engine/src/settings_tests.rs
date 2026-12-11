@@ -287,10 +287,20 @@ fn hiding_the_demo_card_takes_only_once_it_is_saved() {
     assert!(s.execute("home.hideDemoProject", json!({})).is_err());
     assert!(!s.prefs.general.hide_demo_project, "the card stays, to try again");
     s.prefs_path = Some(file.with_extension("json"));
-    s.execute("home.hideDemoProject", json!({})).unwrap();
+    let reply = s.execute("home.hideDemoProject", json!({})).unwrap();
     assert!(s.prefs.general.hide_demo_project);
+    assert_eq!(reply["saved"], true, "it reached the preferences file");
     let _ = std::fs::remove_file(&file);
     let _ = std::fs::remove_file(file.with_extension("json"));
+}
+
+#[test]
+fn hiding_the_demo_card_says_when_there_is_no_preferences_file_to_keep_it_in() {
+    let mut s = Session::default();
+    assert!(s.prefs_path.is_none());
+    let reply = s.execute("home.hideDemoProject", json!({})).unwrap();
+    assert!(s.prefs.general.hide_demo_project, "hidden for this session");
+    assert_eq!(reply["saved"], false, "but not kept for the next one");
 }
 
 #[test]
@@ -317,6 +327,7 @@ fn prefs_set_validates_and_reset_works_per_category() {
     set(&mut s, "general.showToolTips", json!(false));
     s.prefs.general.recent_projects = vec!["/a.fcproj".into()];
     s.execute("home.hideDemoProject", json!({})).unwrap();
+    s.prefs.general.new_project_folder = "/projects".into();
     // reset one category
     s.execute("prefs.reset", json!({"category": "timeline"})).unwrap();
     assert_eq!(s.prefs.timeline.auto_scroll, "pageScroll");
@@ -325,6 +336,7 @@ fn prefs_set_validates_and_reset_works_per_category() {
     assert!(s.prefs.general.show_tool_tips);
     assert_eq!(s.prefs.general.recent_projects, ["/a.fcproj"], "recent projects survive a reset");
     assert!(s.prefs.general.hide_demo_project, "so does Home's hidden demo card");
+    assert_eq!(s.prefs.general.new_project_folder, "/projects", "so does New Project's folder");
     assert!(s.execute("prefs.reset", json!({"category": "nope"})).is_err());
     s.execute("prefs.reset", json!({})).unwrap();
     assert_eq!(s.prefs, Preferences::default());

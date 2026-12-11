@@ -142,8 +142,10 @@ fn home_starts_a_new_project_or_the_demo() {
     // The demo card's picture is the demo's frame: it lands off the UI thread, and is named by the card's title.
     d.wait_until("the demo frame", |d| d.names("Image").iter().any(|n| n.starts_with("Demo project")));
     d.snapshot("cards");
-    let before = d.app().session.document_epoch;
+    let (before, dir) = (d.app().session.document_epoch, tempfile::tempdir().unwrap());
+    d.app().session.prefs.general.new_project_folder = dir.path().to_string_lossy().into_owned();
     d.click("home.file.newProject");
+    d.click("newProject.create");
     d.frames(3);
     let app = d.app();
     assert_ne!(app.session.document_epoch, before, "a new project replaced the demo");
@@ -293,7 +295,12 @@ fn with_no_project_open_home_has_the_app_s_header_and_project_commands_wait_for_
     assert!(d.call("ui.menu.invoke", json!({"id": "file.newSequence"})).get("error").is_some(), "no sequence in no project");
     assert_eq!(d.app().session.project.sequences().count(), 0);
     // A project opening brings the editor and its header back.
+    let dir = tempfile::tempdir().unwrap();
+    d.app().session.prefs.general.new_project_folder = dir.path().to_string_lossy().into_owned();
     d.click("home.file.newProject");
+    assert!(!d.app().project_open(), "the window asks first");
+    d.click("newProject.create");
+    d.frames(3);
     assert!(d.app().project_open());
     assert_eq!(d.app().ui.mode, Mode::Edit);
     let header = d.header();
@@ -467,7 +474,7 @@ fn the_open_demo_s_card_is_hidden_from_the_keyboard_beside_its_close_box() {
     press(&mut d, "Enter");
     d.frames(2);
     assert!(!d.has(DEMO_CARD), "Enter hides the card");
-    assert!(d.texts().contains("Demo project hidden"), "and says so");
+    assert!(d.texts().contains("Demo project hidden for this session only"), "and says so, with no preferences file to keep it in");
     assert!(d.app().project_open() && d.app().session.demo_open(), "the demo stays open");
     assert_eq!((d.app().session.document_epoch, d.app().ui.mode), (epoch, Mode::Home));
     assert!(focused(&d, "Open Project…"), "the keyboard's place moves to the card before it");
@@ -489,6 +496,7 @@ fn a_double_click_on_the_demo_card_s_close_box_only_closes_it() {
 
 #[test]
 fn the_open_project_s_recent_row_closes_it_and_stays_listed() {
+    use egui_kittest::kittest::{Queryable as _, by};
     let mut d = Driver::demo();
     let (dir, a, b, _) = projects(&mut d, "closeRow");
     d.home();
@@ -496,6 +504,15 @@ fn the_open_project_s_recent_row_closes_it_and_stays_listed() {
     let [open_row, other_row] = [&b, &a].map(|path| format!("home.recent.{}", recent.iter().position(|p| p == path).unwrap()));
     assert!(d.row_cells("b.fcproj").iter().any(|c| c == "Open"), "the row says it is the open one: {:?}", d.row_cells("b.fcproj"));
     assert!(!d.row_cells("a.fcproj").iter().any(|c| c == "Open"));
+    // "Open" stands in the date's place, not over it, and the date is in its tip. The files' details are read off the UI
+    // thread, so they land a few passes after the names.
+    let size = filmcraft_engine::media_browser::format_size(std::fs::metadata(&a).unwrap().len());
+    d.wait_until("the files' details", |d| d.row_cells("a.fcproj").contains(&size));
+    assert_eq!(d.row_cells("b.fcproj").len(), d.row_cells("a.fcproj").len(), "one text to a column: {:?}", d.row_cells("b.fcproj"));
+    let dated = |tip: String| tip.strip_prefix("This project is open. Saved: ").is_some_and(|date| !date.is_empty());
+    let tips = d.harness.query_all(by().predicate(move |node| node.description().is_some_and(dated))).count();
+    assert_eq!(tips, 1, "the open row's tip has the date");
+    d.snapshot("open-row");
     // A click goes back into it without opening its file again.
     let epoch = d.app().session.document_epoch;
     d.click(&open_row);
