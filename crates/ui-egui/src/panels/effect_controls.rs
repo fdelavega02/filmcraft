@@ -400,7 +400,6 @@ fn show_body(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, clips: &[(Cl
                 .follow(FollowMode::None, false, lane_playhead)
                 .header_extent(list)
                 .overlay(&overlay);
-            let mut lanes_rect = Rect::NOTHING;
             strip.show(ui, |ui, _| {
                 let rtl = ui.layout().prefer_right_to_left();
                 let top = TopStrip::new(list).show(ui, |ui, _| {
@@ -444,12 +443,19 @@ fn show_body(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, clips: &[(Cl
                     lanes.min.x += list;
                 }
                 overlay.panes(lanes, lanes.left());
-                lanes_rect = lanes;
             });
             // A keyframe drag is measured in points, so the lanes keep still under a press: a scroll at their edge or a
             // zoom would leave the keyframe behind the pointer.
             let still = ui.input(|i| i.pointer.any_down());
             let lanes_view = if still { Bind::given(view) } else { Bind::bound(&mut view) };
+            // The header strip above and the PropertyRows body occupy distinct surfaces. The
+            // latter is the actual one containing the blue playhead and keyframe diamonds.
+            let mut property_lanes_rect = ui.available_rect_before_wrap();
+            if ui.layout().prefer_right_to_left() {
+                property_lanes_rect.max.x -= list;
+            } else {
+                property_lanes_rect.min.x += list;
+            }
             let output = PropertyRows::new(tl!("Effect properties"), &infos, &selection, Bind::bound(&mut drag), lanes_view, format, end)
                 .playhead(lane_playhead)
                 .list_width(list)
@@ -504,20 +510,47 @@ fn show_body(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, clips: &[(Cl
                         break;
                     }
                 });
+            // The blue playhead crosses the lanes visually, so it must be draggable there as well
+            // as in the ruler. Keep this as raw pointer state rather than a lane-wide widget: the
+            // property rows still own their keyframe diamonds, marquee, and scrolling.
+            let playhead_drag_id = ui.scope_id().with("effectControls.playheadDrag");
+            let mut dragging_playhead = ui.data(|data| data.get_temp::<bool>(playhead_drag_id)).unwrap_or(false);
+            let began_on_playhead = !dragging_playhead
+                && ui.input(|input| {
+                    input.pointer.primary_down()
+                        && input.pointer.press_origin().is_some_and(|origin| {
+                            property_lanes_rect.contains(origin) && (origin.x - view.x_of(playhead, property_lanes_rect.left())).abs() <= 6.0
+                        })
+                });
+            if began_on_playhead {
+                ui.data_mut(|data| data.insert_temp(playhead_drag_id, true));
+                dragging_playhead = true;
+            }
+            if dragging_playhead {
+                if let Some(pointer) = ui.input(|input| input.pointer.primary_down().then(|| input.pointer.interact_pos()).flatten()) {
+                    app.ui.focused = crate::dock::PanelKind::EffectControls;
+                    app.stop_for_scrub();
+                    app.session.set_playhead(view.time_at(pointer.x, property_lanes_rect.left()).clamp(start, end));
+                }
+                if ui.input(|input| input.pointer.primary_released()) {
+                    ui.data_mut(|data| data.remove_temp::<bool>(playhead_drag_id));
+                }
+            }
+
             // The empty part of a keyframe lane is the natural paste target: after selecting a
             // different Graphic in the Timeline, a single click here chooses the destination
-            // time for Ctrl/Cmd-V. Do this independently of the ruler so the lane itself is not
-            // merely a passive display.
-            let lane_paste_target = ui.interact(lanes_rect, ui.scope_id().with("effectControls.lanePasteTarget"), egui::Sense::click());
-            if lane_paste_target.clicked()
-                && let Some(pointer) = lane_paste_target.interact_pointer_pos()
-            {
+            // time for Ctrl/Cmd-V. Read the completed click from the input stream instead of
+            // registering another interactive widget over the lanes: TimelineView owns the
+            // blue playhead and keyframe drags, and an overlay would steal those gestures.
+            let lane_paste_target =
+                ui.input(|input| input.pointer.button_clicked(egui::PointerButton::Primary).then(|| input.pointer.interact_pos()).flatten());
+            if let Some(pointer) = lane_paste_target.filter(|pointer| property_lanes_rect.contains(*pointer)) {
                 app.ui.focused = crate::dock::PanelKind::EffectControls;
                 app.stop_for_scrub();
-                let time = view.time_at(pointer.x, lanes_rect.left()).clamp(start, end);
+                let time = view.time_at(pointer.x, property_lanes_rect.left()).clamp(start, end);
                 app.session.set_playhead(time);
             }
-            keyframes.set(Some(Keyframes { area, shown, view, lanes: lanes_rect, playhead: lane_playhead }));
+            keyframes.set(Some(Keyframes { area, shown, view, lanes: property_lanes_rect, playhead: lane_playhead }));
             if let Some(width) = output.list_width.as_ref().and_then(|event| event.value()) {
                 app.ui.effect_controls_split = list_width(*width, rect.width());
             }

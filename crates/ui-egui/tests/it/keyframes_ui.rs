@@ -535,6 +535,25 @@ fn the_effect_controls_playhead_stops_at_the_clip_start() {
     assert_eq!(d.playhead(), start, "releasing outside keeps the playhead at the clip start");
 }
 
+/// An empty keyframe lane is the destination picker for a keyframe paste. It must not install an
+/// overlay that consumes the native blue-playhead drag in that same lane.
+#[test]
+fn clicking_a_keyframe_lane_sets_the_paste_time_without_blocking_playhead_drag() {
+    let (mut d, _, _) = scale_keys(&[1.0, 2.0]);
+    let lane = d.rect("effectControls.motion.scale.lane");
+    let y = (lane[1] + lane[3] * 0.5) as f32;
+    let right = egui::pos2((lane[0] + lane[2] * 0.7) as f32, y);
+    d.ok("ui.click", json!({"x": right.x, "y": right.y}));
+    d.frames(3);
+    let at_right = d.playhead();
+    assert!(at_right > 0, "an empty lane click selects a nonzero keyframe paste time");
+
+    let left = egui::pos2((lane[0] + lane[2] * 0.35) as f32, y);
+    d.press_drag(right, left, egui::Modifiers::NONE);
+    assert!(d.playhead() < at_right, "the lane's native blue playhead still drags after a paste-target click");
+    d.release(left, egui::Modifiers::NONE);
+}
+
 /// #1533: with the keyframe area in use, Zoom In and Zoom Out zoom it, about the playhead, and leave the Timeline alone.
 #[test]
 fn zoom_in_and_out_zoom_the_keyframes_about_the_playhead() {
