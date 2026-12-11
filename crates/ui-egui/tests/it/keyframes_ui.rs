@@ -513,6 +513,28 @@ fn the_zoom_bar_zooms_and_scrolls_the_keyframes() {
     assert!((d.key_x(&ids[0]) - first).abs() < 1.0);
 }
 
+/// A scrub in Effect Controls belongs to the selected clip. Once the held pointer reaches the
+/// clip's first frame, dragging farther left keeps the blue playhead there instead of seeking into
+/// earlier sequence time where that clip does not exist.
+#[test]
+fn the_effect_controls_playhead_stops_at_the_clip_start() {
+    let (mut d, _) = Driver::demo();
+    let second = d.exec("sequence.inspect", json!({}))["video"][0]["items"][1].clone();
+    let clip = second["clip"].as_u64().unwrap();
+    let start = second["start"].as_i64().unwrap();
+    assert!(start > 0, "the test clip starts after sequence zero");
+    d.exec("timeline.select", json!({"clips": [clip]}));
+    d.frames(4);
+
+    let ruler = d.rect("effectControls.ruler");
+    let from = egui::pos2((ruler[0] + ruler[2] * 0.5) as f32, (ruler[1] + ruler[3] * 0.5) as f32);
+    let past_left = egui::pos2((ruler[0] - ruler[2]) as f32, from.y);
+    d.press_drag(from, past_left, egui::Modifiers::NONE);
+    assert_eq!(d.playhead(), start, "a held scrub cannot move before the selected clip");
+    d.release(past_left, egui::Modifiers::NONE);
+    assert_eq!(d.playhead(), start, "releasing outside keeps the playhead at the clip start");
+}
+
 /// #1533: with the keyframe area in use, Zoom In and Zoom Out zoom it, about the playhead, and leave the Timeline alone.
 #[test]
 fn zoom_in_and_out_zoom_the_keyframes_about_the_playhead() {

@@ -197,15 +197,31 @@ fn a_property_drag_is_one_undo_step() {
         d.frames(3);
         let _rgb_model = d.harness.get_by_label("Color model: RGB");
         let area = d.harness.get_by_label("Saturation and brightness").rect();
-        let from = egui::pos2(area.left() + area.width() * 0.2, area.top() + area.height() * 0.2);
-        let to = egui::pos2(area.left() + area.width() * 0.8, area.top() + area.height() * 0.8);
+        // Deliberately avoid 8-bit-aligned positions. Graphics used to round each live update
+        // through hex; the next frame then looked like an external document change and ended a
+        // real held drag, even though clicks and specially aligned synthetic drags worked.
+        let from = egui::pos2(area.left() + area.width() * 0.213, area.top() + area.height() * 0.187);
+        let middle = egui::pos2(area.left() + area.width() * 0.437, area.top() + area.height() * 0.529);
+        let to = egui::pos2(area.left() + area.width() * 0.783, area.top() + area.height() * 0.821);
         // Put the marker under the pointer first. The following drag begins on the marker itself,
         // matching a person grabbing the little circle rather than pressing elsewhere in the field.
         d.ok("ui.click", json!({"x": from.x, "y": from.y}));
         d.frames(3);
         let before = color(&mut d);
         let undo0 = d.exec("history.list", json!({}))["undo"].as_array().unwrap().len();
-        d.ok("ui.drag", json!({"from": {"x": from.x, "y": from.y}, "to": {"x": to.x, "y": to.y}, "steps": 6}));
+        let push = |d: &mut Driver, event| d.harness.input_mut().events.push(event);
+        push(&mut d, egui::Event::PointerMoved(from));
+        d.frames(1);
+        push(&mut d, egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+        d.frames(1);
+        push(&mut d, egui::Event::PointerMoved(middle));
+        d.frames(2);
+        let held = color(&mut d);
+        assert_ne!(held, before, "the held pointer changes the color before release");
+        push(&mut d, egui::Event::PointerMoved(to));
+        d.frames(2);
+        assert_ne!(color(&mut d), held, "the same held drag keeps following the pointer");
+        push(&mut d, egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
         d.frames(3);
         let after = color(&mut d);
         assert_ne!(after, before, "the drag changed the shadow color");

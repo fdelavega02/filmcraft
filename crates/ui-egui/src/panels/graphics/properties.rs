@@ -42,6 +42,13 @@ fn rgb_first_models() -> Vec<&'static dyn craft::theme::ColorModel> {
     models
 }
 
+/// The exact float colour the picker is editing. Keeping the live value at float precision is
+/// important: rounding every drag update through hex makes the value handed back on the next
+/// frame differ from the picker's held value, which ends a real multi-frame pointer gesture.
+fn color_value(color: Srgba, with_alpha: bool) -> Value {
+    json!([color.r, color.g, color.b, if with_alpha { color.a } else { 1.0 }])
+}
+
 /// `#rrggbb`, or `#rrggbbaa` when `with_alpha` and the colour is not fully opaque.
 pub(crate) fn color_hex([r, g, b, a]: [u8; 4], with_alpha: bool) -> String {
     if with_alpha && a != 255 { format!("#{r:02x}{g:02x}{b:02x}{a:02x}") } else { format!("#{r:02x}{g:02x}{b:02x}") }
@@ -300,9 +307,9 @@ impl Ctx<'_> {
             .picker(move |picker| picker.alpha(alpha).models(rgb_first_models()).automation_key(picker_key.clone()))
             .show(vui);
         self.picker_open |= out.open;
-        let current = json!(color_hex(color.to_rgba().0, alpha));
+        let current = color_value(color, alpha);
         for event in out.events {
-            self.edit(id, event.map(|picked| json!(color_hex(picked.color.to_rgba().0, alpha))), current.clone());
+            self.edit(id, event.map(|picked| color_value(picked.color, alpha)), current.clone());
         }
     }
     /// Draw a combo box for a choice parameter, register it for automation and emit the selected

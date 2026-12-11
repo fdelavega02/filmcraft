@@ -423,7 +423,11 @@ fn show_body(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, clips: &[(Cl
                                 // this panel, so Ctrl/Cmd-V must not fall through to the Timeline clipboard.
                                 app.ui.focused = crate::dock::PanelKind::EffectControls;
                                 app.stop_for_scrub();
-                                app.session.set_playhead(*time);
+                                // A held ruler scrub keeps sending positions after the pointer leaves the lane.
+                                // Effect Controls represents this clip only, so its playhead stops at the clip's
+                                // edges instead of wandering into sequence time where the selected item does not
+                                // exist.
+                                app.session.set_playhead((*time).clamp(start, end));
                             }
                         }
                         ClipLane::new(&info).tool(None).fill(ClipFill::Neutral).size(ControlSize::Sm).show(ui);
