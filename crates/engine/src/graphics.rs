@@ -114,7 +114,8 @@ fn front_text_layer(item: &TrackItem) -> Option<&EffectInstance> {
 
 /// The text layer the person was just working with: a selected text layer takes precedence,
 /// followed by the front-most text layer of a selected graphic. Once editing has ended and the
-/// timeline selection is cleared, use the latest text graphic ending at/before the playhead.
+/// timeline selection is cleared, prefer the latest text graphic under the playhead, then the
+/// latest one ending at/before it.
 /// This mirrors making another title block like the one just finished without copying its content
 /// or placement.
 fn selected_text_layer(s: &Session) -> Option<&EffectInstance> {
@@ -130,14 +131,24 @@ fn selected_text_layer(s: &Session) -> Option<&EffectInstance> {
         }
     }
     let playhead = s.playhead();
-    sequence
+    let covering = sequence
         .video_tracks
         .iter()
         .flat_map(|track| &track.items)
-        .filter(|item| item.end() <= playhead)
-        .filter_map(|item| front_text_layer(item).map(|text| (item.end(), text)))
-        .max_by_key(|(end, _)| *end)
-        .map(|(_, text)| text)
+        .filter(|item| item.start <= playhead && playhead < item.end())
+        .filter_map(|item| front_text_layer(item).map(|text| (item.start, text)))
+        .max_by_key(|(start, _)| *start)
+        .map(|(_, text)| text);
+    covering.or_else(|| {
+        sequence
+            .video_tracks
+            .iter()
+            .flat_map(|track| &track.items)
+            .filter(|item| item.end() <= playhead)
+            .filter_map(|item| front_text_layer(item).map(|text| (item.end(), text)))
+            .max_by_key(|(end, _)| *end)
+            .map(|(_, text)| text)
+    })
 }
 
 /// Copy only fixed visual text settings. Animation belongs to the original title and must never
@@ -1123,7 +1134,11 @@ pub fn commands() -> Vec<CommandSpec> {
                 let text = if gp.smart_quotes { crate::settings::smart_quotes(&text) } else { text };
                 let (w, h) = s.active_sequence().map(|q| (q.settings.width, q.settings.height)).unwrap_or((1920, 1080));
                 let pos = vec2_p(p, "position").unwrap_or(Vec2::new(w as f64 / 2.0, h as f64 / 2.0));
-                let size = f64_p(p, "size").unwrap_or(100.0);
+                // `defaultSize` is the Type tool's frame-height-scaled starting size. It is only a
+                // default, so an inherited title size may replace it. Public callers' explicit
+                // `size` remains an override and is restored after inheritance below.
+                let explicit_size = f64_p(p, "size");
+                let size = explicit_size.or_else(|| f64_p(p, "defaultSize")).unwrap_or(100.0);
                 let vertical = p.get("vertical").and_then(Value::as_bool) == Some(true);
                 let mut layer = if vertical { graphic::new_vertical_text_layer(&text, pos, size) } else { new_text_layer(&text, pos, size) };
                 if let Some(b) = vec2_p(p, "box").filter(|_| !vertical) {
@@ -1137,6 +1152,9 @@ pub fn commands() -> Vec<CommandSpec> {
                 }
                 if let Some(previous) = selected_text_layer(s) {
                     inherit_text_style(previous, &mut layer);
+                }
+                if let Some(size) = explicit_size {
+                    layer.params.insert("size".into(), Param::new(ParamValue::Float(size)));
                 }
                 for (k, id) in [("font", "font"), ("fontStyle", "font_style")] {
                     if let Some(v) = str_p(p, k) {

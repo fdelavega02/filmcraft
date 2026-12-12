@@ -23,7 +23,7 @@ pub(super) fn new_text_action(_app: &FilmcraftApp, pic: Rect, frame: (u32, u32),
     let m = sequence_canvas(pic, frame);
     let a = to_canvas(&m, at);
     let size = 100.0 * frame.1 as f64 / 1080.0;
-    let mut prm = json!({"text": "", "position": [a.x, a.y], "size": size.round()});
+    let mut prm = json!({"text": "", "position": [a.x, a.y], "defaultSize": size.round()});
     if let Some(b) = corner.map(|c| to_canvas(&m, c)) {
         let (w, h) = ((b.x - a.x).abs(), (b.y - a.y).abs());
         // a box too small to hold a letter was meant as a click

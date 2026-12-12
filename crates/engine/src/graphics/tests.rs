@@ -248,6 +248,35 @@ fn new_text_inherits_the_last_finished_title_after_deselection() {
     assert_eq!(fresh_layer.appearance, source.appearance);
 }
 
+#[test]
+fn new_text_inherits_the_title_under_the_playhead_after_deselection() {
+    let mut s = Session::default();
+    s.execute("file.newSequence", json!({"name": "Titles", "fps": 24, "width": 1920, "height": 1080, "video": 1, "audio": 1})).unwrap();
+    let first = s.execute("graphics.newText", json!({"text": "Source", "time": 0, "seconds": 5})).unwrap();
+    let source = ClipId(first["clip"].as_u64().unwrap());
+    s.execute("graphics.set", json!({"clip": source.0, "props": {"font": "JetBrains Mono", "size": 156}})).unwrap();
+    s.state.selection.clear();
+    s.state.graphic_layers.clear();
+
+    let second = s.execute("graphics.newText", json!({"text": "Fresh", "newClip": true})).unwrap();
+    let fresh = ClipId(second["clip"].as_u64().unwrap());
+    let LayerContent::Text(text) = &layers(&s, fresh)[0].content else { panic!() };
+    assert_eq!((text.font.as_str(), text.size), ("JetBrains Mono", 156.0));
+}
+
+#[test]
+fn explicit_new_text_size_overrides_the_inherited_size() {
+    let mut s = demo();
+    let first = s.execute("graphics.newText", json!({"text": "Source", "size": 156})).unwrap();
+    let source = ClipId(first["clip"].as_u64().unwrap());
+    s.execute("graphics.selectLayer", json!({"clip": source.0, "layers": [0]})).unwrap();
+
+    let second = s.execute("graphics.newText", json!({"text": "Fresh", "size": 40, "newClip": true})).unwrap();
+    let fresh = ClipId(second["clip"].as_u64().unwrap());
+    let LayerContent::Text(text) = &layers(&s, fresh)[0].content else { panic!() };
+    assert_eq!(text.size, 40.0);
+}
+
 /// The older convention of a typing session: a first change with `merge: false` (or none), the
 /// rest with `merge: true`, is one undo step; the next session's first change starts another.
 #[test]
