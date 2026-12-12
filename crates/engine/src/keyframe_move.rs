@@ -156,6 +156,19 @@ pub(crate) fn paste_many(s: &mut Session, p: &Value) -> Result<Value> {
         if std::mem::discriminant(&param.value) != std::mem::discriminant(&key.keyframe.value) {
             return Err(bad(COMMAND, "keyframe value does not match the destination parameter"));
         }
+        let range = if key.mask.is_none() {
+            effect.def().and_then(|definition| definition.param(&key.param)).and_then(|definition| match definition.kind {
+                filmcraft_project::ParamKind::Float { min, max, .. } => Some((min, max)),
+                _ => None,
+            })
+        } else {
+            None
+        };
+        if let (Some((min, max)), filmcraft_project::ParamValue::Float(value)) = (range, &key.keyframe.value)
+            && !(min..=max).contains(value)
+        {
+            return Err(bad(COMMAND, format!("`{}` must be between {min} and {max}, got {value}", key.param)));
+        }
     }
     let pasted: Vec<Value> =
         keys.iter().map(|key| json!({"clip": clip.0, "effect": key.effect, "param": key.param, "mask": key.mask, "time": key.keyframe.time.0})).collect();
@@ -433,5 +446,24 @@ mod tests {
         assert_eq!(s.history.undo.len(), before + 1);
         s.undo();
         assert_eq!(serde_json::to_value(&s.project).unwrap(), serde_json::to_value(&original).unwrap());
+    }
+
+    #[test]
+    fn pasted_keyframes_reject_values_outside_the_destination_hard_range() {
+        const PASTE: &str = "effects.pasteKeyframes";
+        let (mut session, keys) = fixture();
+        let clip = ClipId(keys[0]["clip"].as_u64().unwrap());
+        let effect = keys[0]["effect"].as_u64().unwrap();
+        let project = session.project.clone();
+        let undo = session.history.undo.len();
+        let request = json!({"clip": clip.0, "keyframes": [{
+            "effect": effect,
+            "param": "scale",
+            "keyframe": {"time": Tick::from_seconds_f64(0.25).0, "value": 1_000_000_000.0}
+        }]});
+
+        assert!(session.execute(PASTE, request).is_err());
+        assert!(Arc::ptr_eq(&project, &session.project), "validation happens before editing the project");
+        assert_eq!(session.history.undo.len(), undo);
     }
 }

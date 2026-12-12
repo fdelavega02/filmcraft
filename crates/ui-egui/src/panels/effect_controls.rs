@@ -6,7 +6,7 @@ use craft::ui::sections::DropAction;
 use egui::Rect;
 #[cfg(test)]
 use egui::vec2;
-use filmcraft_project::{ClipId, EffectInstance, ParamDef, ParamValue, TrackItem, TrackKind};
+use filmcraft_project::{ClipId, EffectInstance, ItemKind, ParamDef, ParamValue, TrackItem, TrackKind};
 use filmcraft_time::Tick;
 use serde_json::{Value, json};
 
@@ -110,6 +110,17 @@ pub(crate) fn copy_keyframes(app: &mut FilmcraftApp) -> bool {
         return false;
     }
     let Some(sequence) = app.session.active_sequence() else { return false };
+    let graphic_only = app.ui.keyframe_selection.iter().all(|reference| {
+        sequence
+            .find_item(ClipId(reference.clip))
+            .and_then(|(_, item)| app.session.project.item(item.item))
+            .is_some_and(|item| matches!(item.kind, ItemKind::Graphic { .. }))
+    });
+    if !graphic_only {
+        app.ui.keyframe_clipboard.clear();
+        app.ui.status = "Keyframe copy between clips currently supports Graphic clips only".into();
+        return true;
+    }
     let mut saved = Vec::new();
     for reference in &app.ui.keyframe_selection {
         let Some((_, item)) = sequence.find_item(ClipId(reference.clip)) else { continue };
@@ -669,6 +680,20 @@ mod lane_tests {
         let (_, item) = app.session.active_sequence().unwrap().find_item(destination).unwrap();
         let effect = item.effects.iter().find(|effect| effect.effect == "graphic_text").unwrap();
         assert!(effect.params["position"].keyframes.iter().any(|key| key.time == item.moving_source_time_at(destination_start)));
+    }
+
+    #[test]
+    fn keyframe_clipboard_rejects_non_graphic_audio_keys() {
+        let mut session = filmcraft_engine::Session::default();
+        session.execute("file.openDemoProject", json!({})).unwrap();
+        let audio = session.active_sequence().unwrap().audio_tracks[0].items[0].id;
+        let mut app = FilmcraftApp::new(session, &egui::Context::default());
+        app.ui.focused = crate::dock::PanelKind::EffectControls;
+        app.ui.keyframe_selection = vec![KeyframeRef { clip: audio.0, effect: 0, param: "gain".into(), mask: None, time: Tick::ZERO }];
+
+        assert!(copy_keyframes(&mut app), "Effect Controls consumes the unsupported copy command");
+        assert!(app.ui.keyframe_clipboard.is_empty());
+        assert!(app.ui.status.contains("Graphic clips only"));
     }
 
     /// A damaged clip still draws the ruler and the Properties panel.

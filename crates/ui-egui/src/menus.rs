@@ -803,6 +803,16 @@ fn route_command(
         ctx.request_repaint();
         return Ok(Value::Null);
     }
+    // Files or images copied after keyframes own Paste. Try system media before the private
+    // keyframe clipboard; `paste_clipboard_media` returns None while FilmCraft's own clip-name
+    // marker is still on the clipboard, so the usual Graphic-to-Graphic keyframe flow continues.
+    if params.as_object().is_none_or(|map| map.is_empty())
+        && pastes_system_media(app, id)
+        && let Some(result) = paste_clipboard_media(app, ctx, id == "edit.pasteInsert", pasted.clone())
+    {
+        app.ui.keyframe_clipboard.clear();
+        return result;
+    }
     // Effect Controls owns keyframe copy/paste. Without this interception Cmd/Ctrl-C and V fall
     // through to the Timeline clipboard and duplicate the selected graphic clip at the playhead.
     if id == "edit.copy" && crate::panels::effect_controls::copy_keyframes(app) {
@@ -1290,15 +1300,6 @@ fn route_command(
             }
             return r;
         }
-        // Files or an image on the system clipboard paste into the Timeline, or import into the
-        // Project panel (#611). Copying clips puts their names there as text, so media copied
-        // *after* them still wins; while the clipboard still holds those names, Paste of
-        // cut/copied clips works (#697).
-        _ if params.as_object().is_none_or(|m| m.is_empty()) && pastes_system_media(app, id) => {
-            if let Some(r) = paste_clipboard_media(app, ctx, id == "edit.pasteInsert", pasted) {
-                return r;
-            }
-        }
         "file.recover" if params.as_object().is_none_or(|m| m.is_empty()) => {
             if app.session.recovery_candidates().is_empty() {
                 return Err("there are no unsaved changes to recover".into());
@@ -1386,6 +1387,10 @@ fn route_command(
         _ => false,
     };
     if filled_clipboard {
+        // A successful Timeline clip copy/cut supersedes any older keyframe copy. Merely selecting
+        // another Graphic does not touch this clipboard, so the intended cross-Graphic flow stays
+        // active until another actual copy operation occurs.
+        app.ui.keyframe_clipboard.clear();
         put_clip_names_on_system_clipboard(app, ctx);
     }
     r
@@ -1678,5 +1683,38 @@ mod tests {
             keyframe: filmcraft_project::Keyframe::new(filmcraft_time::Tick::ZERO, filmcraft_project::ParamValue::Float(1.0)),
         });
         assert!(state_of(&app, "edit.paste").0, "the private keyframe clipboard enables Ctrl/Cmd-V");
+    }
+
+    #[test]
+    fn a_later_timeline_clip_copy_supersedes_the_keyframe_clipboard() {
+        let mut session = filmcraft_engine::Session::default();
+        session.execute("file.newSequence", json!({"name": "Titles", "width": 1920, "height": 1080, "video": 1, "audio": 1})).unwrap();
+        let source = filmcraft_project::ClipId(
+            session.execute("graphics.newText", json!({"text": "Source", "time": 0, "seconds": 1})).unwrap()["clip"].as_u64().unwrap(),
+        );
+        session.execute("graphics.set", json!({"clip": source.0, "layer": 0, "keyframe": true, "time": 0, "props": {"position": [100, 200]}})).unwrap();
+        let effect = session.active_sequence().unwrap().find_item(source).unwrap().1.effects.iter().position(|effect| effect.effect == "graphic_text").unwrap();
+        session.execute("timeline.select", json!({"clips": [source.0]})).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = FilmcraftApp::new(session, &ctx);
+        app.ui.focused = PanelKind::EffectControls;
+        app.ui.keyframe_selection.push(crate::state::KeyframeRef {
+            clip: source.0,
+            effect,
+            param: "position".into(),
+            mask: None,
+            time: filmcraft_time::Tick::ZERO,
+        });
+        route_command(&mut app, &ctx, "edit.copy", json!({}), None).unwrap();
+        assert!(!app.ui.keyframe_clipboard.is_empty());
+
+        app.ui.focused = PanelKind::Timeline;
+        route_command(&mut app, &ctx, "edit.copy", json!({}), None).unwrap();
+        assert!(app.ui.keyframe_clipboard.is_empty(), "the Timeline copy now owns Paste");
+        let before: usize = app.session.active_sequence().unwrap().video_tracks.iter().map(|track| track.items.len()).sum();
+        app.session.execute("playhead.set", json!({"time": filmcraft_time::Tick::from_seconds_f64(2.0).0})).unwrap();
+        route_command(&mut app, &ctx, "edit.paste", json!({}), None).unwrap();
+        let after: usize = app.session.active_sequence().unwrap().video_tracks.iter().map(|track| track.items.len()).sum();
+        assert_eq!(after, before + 1, "Paste inserted the later-copied Graphic clip");
     }
 }
