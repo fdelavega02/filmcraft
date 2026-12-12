@@ -803,9 +803,22 @@ fn route_command(
         ctx.request_repaint();
         return Ok(Value::Null);
     }
-    // Files or images copied after keyframes own Paste. Try system media before the private
-    // keyframe clipboard; `paste_clipboard_media` returns None while FilmCraft's own clip-name
-    // marker is still on the clipboard, so the usual Graphic-to-Graphic keyframe flow continues.
+    // Effect Controls owns keyframe copy/paste. Without this interception Cmd/Ctrl-C and V fall
+    // through to the Timeline clipboard and duplicate the selected graphic clip at the playhead.
+    if id == "edit.copy" && crate::panels::effect_controls::copy_keyframes(app) {
+        mark_keyframe_clipboard_current(ctx);
+        return Ok(Value::Null);
+    }
+    let keyframes_are_current = keyframe_clipboard_is_current(app, ctx, pasted.as_ref());
+    if id == "edit.paste"
+        && keyframes_are_current
+        && let Some(result) = crate::panels::effect_controls::paste_keyframes(app)
+    {
+        return result;
+    }
+    // A system file or image copied after the keyframes replaces FilmCraft's clipboard marker and
+    // therefore owns Paste. Conversely, copying keyframes after an image writes a newer marker, so
+    // the stale image cannot unexpectedly import instead of pasting keys.
     if params.as_object().is_none_or(|map| map.is_empty())
         && pastes_system_media(app, id)
         && let Some(result) = paste_clipboard_media(app, ctx, id == "edit.pasteInsert", pasted.clone())
@@ -813,15 +826,8 @@ fn route_command(
         app.ui.keyframe_clipboard.clear();
         return result;
     }
-    // Effect Controls owns keyframe copy/paste. Without this interception Cmd/Ctrl-C and V fall
-    // through to the Timeline clipboard and duplicate the selected graphic clip at the playhead.
-    if id == "edit.copy" && crate::panels::effect_controls::copy_keyframes(app) {
-        return Ok(Value::Null);
-    }
-    if id == "edit.paste"
-        && let Some(result) = crate::panels::effect_controls::paste_keyframes(app)
-    {
-        return result;
+    if id == "edit.paste" && !app.ui.keyframe_clipboard.is_empty() && !keyframes_are_current {
+        app.ui.keyframe_clipboard.clear();
     }
     // Select All / Deselect All act on the Project panel's items when it has focus (#168), only
     // what the shown bin lists (#456). Here and not in the key handling: on macOS the native menu
@@ -1461,6 +1467,27 @@ fn put_clip_names_on_system_clipboard(app: &FilmcraftApp, ctx: &egui::Context) {
     craft::ui::runtime::commands::ClipboardHandle::of(ctx).put(&[craft::ui::runtime::commands::ClipItem::Text(text.into())]);
 }
 
+const KEYFRAME_CLIPBOARD_MARKER: &str = "FilmCraft keyframes";
+
+/// Make the private keyframe clipboard the most recent clipboard owner. Besides establishing
+/// ordering against files/images copied in other applications, the text marker lets Ctrl/Cmd-V
+/// reach FilmCraft on platforms that do not deliver Paste for an otherwise-empty clipboard.
+fn mark_keyframe_clipboard_current(ctx: &egui::Context) {
+    craft::ui::runtime::commands::ClipboardHandle::of(ctx).put(&[craft::ui::runtime::commands::ClipItem::Text(KEYFRAME_CLIPBOARD_MARKER.into())]);
+}
+
+fn keyframe_clipboard_is_current(app: &FilmcraftApp, ctx: &egui::Context, pasted: Option<&craft::ui::runtime::commands::ClipContent>) -> bool {
+    keyframe_clipboard_has_priority(
+        app,
+        craft::ui::runtime::commands::ClipboardHandle::of(ctx).holds_ours(),
+        pasted.and_then(|content| content.image.as_ref()).is_some(),
+    )
+}
+
+fn keyframe_clipboard_has_priority(app: &FilmcraftApp, system_clipboard_holds_our_marker: bool, paste_event_has_image: bool) -> bool {
+    !app.ui.keyframe_clipboard.is_empty() && system_clipboard_holds_our_marker && !paste_event_has_image
+}
+
 /// Paste the files or the image on the clipboard: placed on the Timeline when it has focus,
 /// imported into the shown bin in the Project panel. None when the clipboard holds neither, or still
 /// holds the clip names Copy put there. `pasted` is the content the platform delivered with the
@@ -1683,6 +1710,27 @@ mod tests {
             keyframe: filmcraft_project::Keyframe::new(filmcraft_time::Tick::ZERO, filmcraft_project::ParamValue::Float(1.0)),
         });
         assert!(state_of(&app, "edit.paste").0, "the private keyframe clipboard enables Ctrl/Cmd-V");
+    }
+
+    #[test]
+    fn the_most_recent_image_or_keyframe_copy_owns_paste() {
+        let ctx = egui::Context::default();
+        let mut app = FilmcraftApp::new(filmcraft_engine::Session::default(), &ctx);
+        app.ui.keyframe_clipboard.push(crate::state::KeyframeClipboardEntry {
+            effect: "motion".into(),
+            effect_occurrence: 0,
+            param: "scale".into(),
+            mask: None,
+            offset: filmcraft_time::Tick::ZERO,
+            keyframe: filmcraft_project::Keyframe::new(filmcraft_time::Tick::ZERO, filmcraft_project::ParamValue::Float(100.0)),
+        });
+
+        // Copying keyframes after an image replaces it with FilmCraft's marker.
+        assert!(keyframe_clipboard_has_priority(&app, true, false), "a keyframe copy after an image owns Paste");
+        // Copying an image later replaces that marker. A web paste event carries the image
+        // directly; native clipboards report that they no longer hold FilmCraft's marker.
+        assert!(!keyframe_clipboard_has_priority(&app, true, true), "a later web image owns Paste");
+        assert!(!keyframe_clipboard_has_priority(&app, false, false), "a later native image owns Paste");
     }
 
     #[test]

@@ -456,14 +456,21 @@ mod tests {
         let effect = keys[0]["effect"].as_u64().unwrap();
         let project = session.project.clone();
         let undo = session.history.undo.len();
+        let invalid = Keyframe::new(Tick::from_seconds_f64(0.25), filmcraft_project::ParamValue::Float(1_000_000_000.0));
         let request = json!({"clip": clip.0, "keyframes": [{
             "effect": effect,
             "param": "scale",
-            "keyframe": {"time": Tick::from_seconds_f64(0.25).0, "value": 1_000_000_000.0}
+            "keyframe": invalid
         }]});
 
-        assert!(session.execute(PASTE, request).is_err());
+        let error = session.execute(PASTE, request).unwrap_err().to_string();
+        assert!(error.contains("must be between"), "the valid payload reaches hard-range validation: {error}");
         assert!(Arc::ptr_eq(&project, &session.project), "validation happens before editing the project");
         assert_eq!(session.history.undo.len(), undo);
+
+        let valid = Keyframe::new(Tick::from_seconds_f64(0.25), filmcraft_project::ParamValue::Float(125.0));
+        session
+            .execute(PASTE, json!({"clip": clip.0, "keyframes": [{"effect": effect, "param": "scale", "keyframe": valid}]}))
+            .expect("an in-range value is accepted");
     }
 }
